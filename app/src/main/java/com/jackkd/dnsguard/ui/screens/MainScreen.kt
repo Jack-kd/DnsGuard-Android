@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.jackkd.dnsguard.data.RuleEngine
+import com.jackkd.dnsguard.data.CaptureStore
 import com.jackkd.dnsguard.data.SettingsStore
 import com.jackkd.dnsguard.util.RuleLoader
 import kotlinx.coroutines.launch
@@ -43,6 +44,7 @@ fun MainScreen(
     var blocked by remember { mutableIntStateOf(blockedProvider()) }
     var ruleCount by remember { mutableIntStateOf(RuleEngine.get().ruleCount()) }
     var logVersion by remember { mutableIntStateOf(0) }
+    var captureVersion by remember { mutableIntStateOf(0) }
 
     // auto-refresh status while composed
     LaunchedEffect(Unit) {
@@ -50,6 +52,7 @@ fun MainScreen(
             running = isRunningProvider()
             blocked = blockedProvider()
             logVersion++
+            captureVersion++
             kotlinx.coroutines.delay(1000)
         }
     }
@@ -111,6 +114,12 @@ fun MainScreen(
                 NavigationBarItem(
                     selected = tab == 2,
                     onClick = { tab = 2 },
+                    icon = { Icon(Icons.Default.Wifi, contentDescription = null) },
+                    label = { Text("抓包") }
+                )
+                NavigationBarItem(
+                    selected = tab == 3,
+                    onClick = { tab = 3 },
                     icon = { Icon(Icons.Default.Settings, contentDescription = null) },
                     label = { Text("设置") }
                 )
@@ -120,7 +129,16 @@ fun MainScreen(
         when (tab) {
             0 -> StatusTab(padding, running, blocked, ruleCount)
             1 -> LogTab(padding, logVersion)
-            2 -> SettingsTab(
+            2 -> CaptureTab(padding, captureVersion,
+                onClear = { CaptureStore.get().clear(); captureVersion++ },
+                onExport = {
+                    val text = CaptureStore.get().exportText()
+                    val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("DnsGuard capture", text))
+                    toast = "已导出 ${CaptureStore.get().all.size} 条抓包记录到剪贴板"
+                }
+            )
+            3 -> SettingsTab(
                 padding, autostart, useBuiltin, dnsServer,
                 onAutostart = { v -> autostart = v; scope.launch { settings.setAutostart(v) } },
                 onBuiltin = { v -> useBuiltin = v; scope.launch { settings.setUseBuiltin(v) } },
@@ -260,6 +278,63 @@ private fun LogTab(padding: PaddingValues, version: Int) {
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Text(SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(q.time)),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CaptureTab(padding: PaddingValues, version: Int, onClear: () -> Unit, onExport: () -> Unit) {
+    val entries = remember(version) { CaptureStore.get().all }
+    Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("抓包记录 (${entries.size})", style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            IconButton(onClick = onExport) { Icon(Icons.Default.Share, contentDescription = "导出") }
+            IconButton(onClick = onClear) { Icon(Icons.Default.Delete, contentDescription = "清空") }
+        }
+        Text("记录域名(SNI)、明文HTTP、TCP连接。HTTPS正文需信任CA证书才可解密。",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 12.dp))
+        if (entries.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("暂无抓包记录\n开启过滤后访问网络即可看到域名与请求",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp)) {
+                items(entries) { e ->
+                    Card(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
+                            val tagColor = when (e.type) {
+                                "HTTP" -> MaterialTheme.colorScheme.primary
+                                "SNI" -> MaterialTheme.colorScheme.tertiary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                            Surface(color = tagColor, shape = RoundedCornerShape(4.dp)) {
+                                Text(e.type, style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(e.host, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text(e.detail, style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                            }
+                            Text(SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(e.time)),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }

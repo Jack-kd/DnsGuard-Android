@@ -13,10 +13,13 @@ import android.util.Log
 import com.jackkd.dnsguard.MainActivity
 import com.jackkd.dnsguard.R
 import com.jackkd.dnsguard.data.RuleEngine
+import com.jackkd.dnsguard.data.CaptureStore
 import com.jackkd.dnsguard.data.SettingsStore
 import com.jackkd.dnsguard.util.RuleLoader
 import com.jackkd.dnsguard.dns.DnsPacket
 import com.jackkd.dnsguard.dns.IpPacket
+import com.jackkd.dnsguard.net.TcpPacket
+import com.jackkd.dnsguard.net.TcpProxy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -42,6 +45,7 @@ class DnsGuardVpnService : VpnService() {
     private val running = AtomicBoolean(false)
     private var vpnFd: ParcelFileDescriptor? = null
     private var worker: Thread? = null
+    private var tcpProxy: TcpProxy? = null
 
     companion object {
         private const val TAG = "DnsGuardVPN"
@@ -96,8 +100,11 @@ class DnsGuardVpnService : VpnService() {
             val builder = Builder()
                 .addAddress(TUN_ADDR, TUN_PREFIX)
                 .addDnsServer(TUN_ADDR)
+                .addRoute("0.0.0.0", 0)          // capture all IPv4 traffic
                 .setMtu(MTU)
                 .setSession(getString(R.string.app_name))
+            // avoid routing our own traffic back into the tunnel
+            try { builder.addDisallow(packageName) } catch (_: Exception) {}
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 builder.setMetered(false)
@@ -134,6 +141,18 @@ class DnsGuardVpnService : VpnService() {
         val input = java.io.FileInputStream(fd.fileDescriptor)
         val output = java.io.FileOutputStream(fd.fileDescriptor)
         val buf = ByteArray(MTU)
+        val writeLock = Any()
+        fun tunSend(pkt: ByteArray) = synchronized(writeLock) { output.write(pkt); output.flush() }
+        val proxy = TcpProxy(
+            tunWrite = { tunSend(it) },
+            tunIp = DnsPacket.ipv4ToInt(TUN_ADDR)!!,
+            onCapture = { cap ->
+                CaptureStore.get().add(
+                    CaptureStore.Entry(cap.type, cap.host, cap.detail, cap.time)
+                )
+            }
+        )
+        tcpProxy = proxy
 
         // Upstream resolver socket, reconnect lazily if settings change.
         var upstream: DatagramSocket? = null
@@ -146,6 +165,12 @@ class DnsGuardVpnService : VpnService() {
                     val len = input.read(buf)
                     if (len <= 0) break
                     val packet = buf.copyOf(len)
+                    // TCP (non-DNS) -> transparent proxy
+                    val seg = TcpPacket.parse(packet)
+                    if (seg != null) {
+                        proxy.onSegment(seg)
+                        continue
+                    }
                     val udp = IpPacket.parse(packet) ?: continue
                     if (udp.dstPort != 53 && udp.srcPort != 53) continue
 
@@ -172,7 +197,7 @@ class DnsGuardVpnService : VpnService() {
                         val reply = IpPacket.build(
                             fdIp(udp.dstIp), udp.srcIp, 53, udp.srcPort, dnsResp
                         )
-                        output.write(reply); output.flush()
+                        tunSend(reply)
                         val action = when (override) {
                             "0.0.0.0" -> "NXDOMAIN"
                             "127.0.0.1" -> "BLOCKED"
@@ -204,7 +229,7 @@ class DnsGuardVpnService : VpnService() {
                             val reply = IpPacket.build(
                                 fdIp(udp.dstIp), udp.srcIp, 53, udp.srcPort, resp
                             )
-                            output.write(reply); output.flush()
+                            tunSend(reply)
                         } catch (e: Exception) {
                             // Upstream failed: answer with SERVFAIL so the client
                             // doesn't hang waiting for a response.
@@ -213,7 +238,7 @@ class DnsGuardVpnService : VpnService() {
                                 val reply = IpPacket.build(
                                     fdIp(udp.dstIp), udp.srcIp, 53, udp.srcPort, servfail
                                 )
-                                try { output.write(reply); output.flush() } catch (_: Exception) {}
+                                try { tunSend(reply) } catch (_: Exception) {}
                             }
                         }
                     }
@@ -224,6 +249,8 @@ class DnsGuardVpnService : VpnService() {
                 try { input.close() } catch (_: Exception) {}
                 try { output.close() } catch (_: Exception) {}
                 try { upstream?.close() } catch (_: Exception) {}
+                try { proxy.closeAll() } catch (_: Exception) {}
+                tcpProxy = null
                 Log.i(TAG, "tun loop exited, running=${running.get()}")
             }
         }, "DnsGuard-tun").apply { isDaemon = true; start() }
@@ -262,10 +289,26 @@ class DnsGuardVpnService : VpnService() {
         if (!running.getAndSet(false)) return
         isRunning = false
         worker?.interrupt()
+        try { tcpProxy?.closeAll() } catch (_: Exception) {}
+        tcpProxy = null
         try { vpnFd?.close() } catch (_: Exception) {}
         vpnFd = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    /** Called by the system when another VPN (or the user) takes over. */
+    override fun onRevoke() {
+        Log.i(TAG, "VPN revoked by system")
+        running.set(false)
+        isRunning = false
+        try { tcpProxy?.closeAll() } catch (_: Exception) {}
+        tcpProxy = null
+        try { vpnFd?.close() } catch (_: Exception) {}
+        vpnFd = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+        super.onRevoke()
     }
 
     override fun onDestroy() {

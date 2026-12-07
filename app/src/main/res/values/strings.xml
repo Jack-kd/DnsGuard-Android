@@ -1,9 +1,9 @@
 <resources>
     <string name="app_name">DnsGuard</string>
-    <string name="qs_tile_label">DNS 过滤</string>
-    <string name="notification_channel_name">VPN 状态</string>
-    <string name="notification_channel_desc">DNS 过滤服务的常驻通知</string>
-    <string name="notif_title">DNS 过滤已连接</string>
-    <string name="notif_text">正在拦截并过滤 DNS 查询</string>
+    <string name="qs_tile_label">DNS过滤+抓包</string>
+    <string name="notification_channel_name">过滤与抓包状态</string>
+    <string name="notification_channel_desc">DNS 过滤与抓包服务的常驻通知</string>
+    <string name="notif_title">过滤+抓包已连接</string>
+    <string name="notif_text">正在过滤域名并记录网络流量</string>
     <string name="action_stop">停止</string>
 </resources>
