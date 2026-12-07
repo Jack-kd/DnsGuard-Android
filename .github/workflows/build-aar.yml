@@ -14,29 +14,38 @@ jobs:
           go-version: '1.20.14'
       - name: Install NDK r23c
         run: |
-          SDK=${ANDROID_HOME}
-          SM=$(ls $SDK/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
+          SM=$(ls $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
           yes | "$SM" --install "ndk;23.2.8568313" >/dev/null 2>&1
-          test -d "$SDK/ndk/23.2.8568313" && echo "NDK OK" || { echo "NDK MISSING"; ls $SDK/ndk; exit 1; }
-      - name: Install gomobile/gobind
+          test -d "$ANDROID_HOME/ndk/23.2.8568313" || { echo NDK_MISSING; exit 1; }
+      - name: Setup gomobile module
         run: |
-          mkdir -p "$GOBIN"
+          mkdir -p /tmp/bindmod "$GOBIN"
+          cd /tmp/bindmod
+          cat > go.mod <<'MOD'
+module dnstunnel
+
+go 1.20
+
+require (
+  github.com/eycorsican/go-tun2socks v1.16.11
+  golang.org/x/mobile v0.0.0-20230906132913-2077a3224571
+)
+MOD
+          mkdir -p tun
+          cat > tun/tun.go <<'GO'
+package tun
+
+// Add adds two integers (probe).
+func Add(a, b int) int { return a + b }
+GO
+          export PATH="$GOBIN:$PATH"
           go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20230906132913-2077a3224571
           go install golang.org/x/mobile/cmd/gobind@v0.0.0-20230906132913-2077a3224571
-          mkdir -p "$(go env GOPATH)/pkg/gomobile"
-          export PATH="$GOBIN:$PATH"
-          gomobile version
-      - name: Clone go-tun2socks
-        run: git clone --depth 1 https://github.com/eycorsican/go-tun2socks.git /tmp/gotun
-      - name: Bind probe (direct package)
-        run: |
-          export PATH="$GOBIN:$PATH"
-          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/23.2.8568313"
-          cd /tmp/gotun
           go mod tidy
-          gomobile bind -a -target=android -androidapi 21 -javapkg com.jackkd.tun2socks -o /tmp/probe.aar ./core
+          mkdir -p "$(go env GOPATH)/pkg/gomobile"
+          gomobile init
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/23.2.8568313"
+          gomobile bind -a -target=android -androidapi 21 -javapkg com.jackkd.tun2socks -o /tmp/probe.aar ./tun
           ls -lh /tmp/probe.aar
       - uses: actions/upload-artifact@v4
-        with:
-          name: probe-aar
-          path: /tmp/probe.aar
+        with: { name: probe-aar, path: /tmp/probe.aar }
