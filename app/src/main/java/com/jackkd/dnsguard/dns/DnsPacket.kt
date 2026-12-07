@@ -73,6 +73,26 @@ object DnsPacket {
         return out.array()
     }
 
+    /**
+     * Build a DNS response with rcode=NXDOMAIN (3): the queried name does not exist.
+     * No answer records are included, so the client fails resolution immediately —
+     * cleaner than redirecting to an arbitrary public IP.
+     */
+    fun buildNxdomainResponse(query: ByteArray): ByteArray? {
+        val qnameEnd = findQuestionEnd(query) ?: return null
+        val out = ByteBuffer.allocate(qnameEnd + 10)
+        val src = ByteBuffer.wrap(query)
+        val id = src.short
+        out.putShort(id)                       // transaction id
+        out.putShort(0x8183.toShort())         // QR=1, RD=1, RA=1, rcode=3 (NXDOMAIN)
+        out.putShort(1)                        // QDCOUNT
+        out.putShort(0)                        // ANCOUNT
+        out.putShort(0)                        // NSCOUNT
+        out.putShort(0)                        // ARCOUNT
+        out.put(query, 12, qnameEnd - 12)      // echo original question
+        return out.array()
+    }
+
     /** Offset just past the first question section. */
     private fun findQuestionEnd(raw: ByteArray): Int? {
         var pos = 12

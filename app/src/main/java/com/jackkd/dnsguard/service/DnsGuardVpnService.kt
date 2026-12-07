@@ -157,17 +157,28 @@ class DnsGuardVpnService : VpnService() {
                     val override = engine.resolve(domain)
 
                     if (override != null) {
-                        val ipInt = DnsPacket.ipv4ToInt(override)
-                        if (ipInt == null) {
-                            engine.record(domain, "NO_MATCH", null)
-                            continue
-                        }
-                        val dnsResp = DnsPacket.buildAResponse(udp.payload, ipInt) ?: continue
+                        // 0.0.0.0 means NXDOMAIN: name resolution fails immediately,
+                        // which is the cleanest way to break detection/telemetry checks.
+                        val dnsResp = if (override == "0.0.0.0") {
+                            DnsPacket.buildNxdomainResponse(udp.payload)
+                        } else {
+                            val ipInt = DnsPacket.ipv4ToInt(override)
+                            if (ipInt == null) {
+                                engine.record(domain, "NO_MATCH", null)
+                                continue
+                            }
+                            DnsPacket.buildAResponse(udp.payload, ipInt)
+                        } ?: continue
                         val reply = IpPacket.build(
                             fdIp(udp.dstIp), udp.srcIp, 53, udp.srcPort, dnsResp
                         )
                         output.write(reply); output.flush()
-                        engine.record(domain, if (override == "127.0.0.1") "BLOCKED" else "REDIRECT", override)
+                        val action = when (override) {
+                            "0.0.0.0" -> "NXDOMAIN"
+                            "127.0.0.1" -> "BLOCKED"
+                            else -> "REDIRECT"
+                        }
+                        engine.record(domain, action, override)
                         incBlocked()
                     } else {
                         engine.record(domain, "PASS", null)

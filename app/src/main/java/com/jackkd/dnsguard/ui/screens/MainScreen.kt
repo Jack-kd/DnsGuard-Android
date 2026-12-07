@@ -209,7 +209,7 @@ private fun StatusTab(padding: PaddingValues, running: Boolean, blocked: Int, ru
         ) {
             Text(
                 "工作原理：通过 Android VpnService 建立本地隧道，仅接管 DNS（UDP/53）查询。" +
-                "命中规则的域名由本机直接应答（指向 127.0.0.1 或自定义地址），其余查询转发到上游 DNS。" +
+                "命中规则的域名由本机直接应答（0.0.0.0 返回 NXDOMAIN 令解析失败，127.0.0.1 返回本地黑洞），其余查询转发到上游 DNS。" +
                 "不接管普通网络流量，不影响非 DNS 连接，无需 Root。",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(16.dp)
@@ -248,7 +248,7 @@ private fun LogTab(padding: PaddingValues, version: Int) {
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             val color = when (q.action) {
-                                "BLOCKED" -> MaterialTheme.colorScheme.error
+                                "BLOCKED", "NXDOMAIN" -> MaterialTheme.colorScheme.error
                                 "REDIRECT" -> MaterialTheme.colorScheme.tertiary
                                 else -> MaterialTheme.colorScheme.primary
                             }
