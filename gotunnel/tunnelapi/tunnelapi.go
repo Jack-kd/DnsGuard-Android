@@ -222,12 +222,20 @@ func (h *directUDP) ReceiveTo(conn core.UDPConn, data []byte, addr *net.UDPAddr)
 	udpSessions.Lock()
 	s := udpSessions.m[key]
 	if s == nil || time.Since(s.last) > 2*time.Minute {
-		lc := &net.ListenConfig{Control: func(network, address string, c syscall.RawConn) error {
-			var e error
-			_ = c.Control(func(fd uintptr) { if h.p != nil && !h.p.Protect(int(fd)) { e = errors.New("protect failed") } })
-			return e
-		}}
-		pc, err := lc.ListenPacket("udp", "0.0.0.0:0")
+		// Create a UDP socket manually so we can protect() it before use.
+		fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_DGRAM, 0)
+		if err != nil { udpSessions.Unlock(); return err }
+		if h.p != nil && !h.p.Protect(fd) {
+			syscall.Close(fd)
+			udpSessions.Unlock()
+			return errors.New("protect failed")
+		}
+		if err := syscall.Bind(fd, &syscall.SockaddrInet4{}); err != nil {
+			syscall.Close(fd); udpSessions.Unlock(); return err
+		}
+		f := os.NewFile(uintptr(fd), "udp")
+		pc, err := net.FilePacketConn(f)
+		_ = f.Close()
 		if err != nil { udpSessions.Unlock(); return err }
 		s = &udpSession{conn: pc.(*net.UDPConn), target: addr, last: time.Now()}
 		udpSessions.m[key] = s
@@ -236,7 +244,7 @@ func (h *directUDP) ReceiveTo(conn core.UDPConn, data []byte, addr *net.UDPAddr)
 			for {
 				n, from, err := sess.conn.ReadFromUDP(buf)
 				if err != nil { return }
-				_ = c.WriteFrom(buf[:n], from)
+				_, _ = c.WriteFrom(buf[:n], from)
 			}
 		}(conn, s)
 	}
