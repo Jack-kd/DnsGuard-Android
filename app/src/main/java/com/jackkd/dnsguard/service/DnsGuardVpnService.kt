@@ -93,7 +93,7 @@ class DnsGuardVpnService : VpnService() {
             engine.setEnabled(true)
             // Build the tunnel directly on the Service instance so the protected
             // newBuilder() member resolves with the correct receiver.
-            val builder = newBuilder()
+            val builder = VpnService.Builder(this)
                 .addAddress(TUN_ADDR, TUN_PREFIX)
                 .addDnsServer(TUN_ADDR)
                 .setMtu(MTU)
