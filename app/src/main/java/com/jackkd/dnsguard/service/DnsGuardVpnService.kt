@@ -93,7 +93,7 @@ class DnsGuardVpnService : VpnService() {
         scope.launch {
             try {
                 engine.setEnabled(true)
-                val builder = newBuilder()
+                val builder = this@DnsGuardVpnService.newBuilder()
                     .addAddress(TUN_ADDR, TUN_PREFIX)
                     .addDnsServer(TUN_ADDR)
                     .setMtu(MTU)
