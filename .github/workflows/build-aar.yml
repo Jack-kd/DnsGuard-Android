@@ -28,7 +28,8 @@ jobs:
           go install golang.org/x/mobile/cmd/gobind@v0.0.0-20230906132913-2077a3224571
           go mod tidy
           mkdir -p "$(go env GOPATH)/pkg/gomobile"
-          gomobile init
+          # Skip gomobile init: it installs gobind@latest (needs Go 1.26).
+          # Both binaries were installed pinned above; just prepare the dir.
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/23.2.8568313"
           gomobile bind -a -target=android -androidapi 21 -javapkg com.jackkd.tun2socks -o /tmp/probe.aar ./tun
           ls -lh /tmp/probe.aar
