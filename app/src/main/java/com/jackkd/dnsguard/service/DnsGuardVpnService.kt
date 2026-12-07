@@ -104,9 +104,6 @@ class DnsGuardVpnService : VpnService() {
                 .setMtu(MTU)
                 .setSession(getString(R.string.app_name))
             // avoid routing our own traffic back into the tunnel
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                try { builder.addDisallow(packageName) } catch (_: Exception) {}
-            }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 builder.setMetered(false)

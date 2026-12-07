@@ -42,12 +42,23 @@ class TcpProxy(
         var connected: Boolean = false,
         var pending: ByteArray = ByteArray(0),
         var sniSeen: Boolean = false,
-        var httpBuffer: ByteArray = ByteArray(0)
+        var httpBuffer: ByteArray = ByteArray(0),
+        val pumpLock: Any = Any()
     )
 
     private val conns = ConcurrentHashMap<String, Conn>()
     private val seq = AtomicLong(System.currentTimeMillis())
-    private val recvBuf = ByteBuffer.allocateDirect(16 * 1024)
+    @Volatile private val pumpThread = Thread({
+        while (!Thread.currentThread().isInterrupted) {
+            try {
+                for ((k, c) in conns) pumpServer(c, k)
+                Thread.sleep(20)
+            } catch (e: InterruptedException) { break }
+            catch (e: Exception) { /* keep pumping */ }
+        }
+    }, "TcpProxy-pump").apply { isDaemon = true }
+
+    init { pumpThread.start() }
 
     /** Handle one inbound TCP segment from the tun device. */
     fun onSegment(seg: Segment) {
@@ -105,21 +116,22 @@ class TcpProxy(
         null
     }
 
-    private fun pumpServer(c: Conn, key: String) {
+    private fun pumpServer(c: Conn, key: String) = synchronized(c.pumpLock) {
         if (!c.channel.isConnected) {
             // finish non-blocking connect
             try { if (!c.channel.finishConnect()) return } catch (e: Exception) { closeConn(c, key); return }
             c.connected = true
         }
+        val localBuf = ByteBuffer.allocateDirect(16 * 1024)
         while (true) {
-            recvBuf.clear()
-            val n = try { c.channel.read(recvBuf) } catch (e: Exception) { -1 }
+            localBuf.clear()
+            val n = try { c.channel.read(localBuf) } catch (e: Exception) { -1 }
             if (n <= 0) {
                 if (n < 0) closeConn(c, key)
                 break
             }
             val data = ByteArray(n)
-            recvBuf.flip(); recvBuf.get(data)
+            localBuf.flip(); localBuf.get(data)
             // server -> client
             tunWrite(TcpPacket.build(
                 tunIp, c.clientIp, c.serverPort, c.clientPort,
@@ -219,6 +231,7 @@ class TcpProxy(
     }
 
     fun closeAll() {
+        pumpThread.interrupt()
         for ((k, c) in conns) closeConn(c, k)
     }
 
