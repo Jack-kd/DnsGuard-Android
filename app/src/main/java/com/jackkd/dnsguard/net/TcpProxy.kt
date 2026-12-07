@@ -168,7 +168,7 @@ class TcpProxy(
     }
 
     /** Extract SNI hostname from a TLS ClientHello record. */
-    private fun parseSni(data: ByteArray): String? = try {
+    private fun parseSni(data: ByteArray): String? { return try {
         if (data.size < 43 || data[0] != 0x16.toByte()) return null
         val type = data[5].toInt() and 0xFF
         if (type != 0x01) return null // ClientHello
@@ -202,7 +202,7 @@ class TcpProxy(
             p += extDataLen
         }
         null
-    } catch (e: Exception) { null }
+    } catch (e: Exception) { null } }
 
     private fun writeAll(ch: SocketChannel, data: ByteArray) {
         val bb = ByteBuffer.wrap(data)

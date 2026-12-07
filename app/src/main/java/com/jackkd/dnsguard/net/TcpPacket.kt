@@ -40,8 +40,8 @@ object TcpPacket {
         var p = ihl
         val srcPort = u16(raw, p); p += 2
         val dstPort = u16(raw, p); p += 2
-        val seq = u32(raw, p) and 0xFFFFFFFFL; p += 4
-        val ack = u32(raw, p) and 0xFFFFFFFFL; p += 4
+        val seq = (u32(raw, p).toLong() and 0xFFFFFFFFL); p += 4
+        val ack = (u32(raw, p).toLong() and 0xFFFFFFFFL); p += 4
         val dataOffset = ((raw[p].toInt() and 0xFF) shr 4) * 4
         val flags = raw[p + 1].toInt() and 0xFF
         val window = u16(raw, p + 4)
