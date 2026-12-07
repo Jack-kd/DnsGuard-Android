@@ -1,79 +1,97 @@
 package com.jackkd.dnsguard.net
 
-import java.io.BufferedReader
-import java.io.FileReader
+import android.net.VpnService
+import android.os.Build
 
 /**
- * Resolves the owner uid of a TCP connection from its local port.
+ * Resolves the uid that owns a packet seen on the VPN interface.
  *
- * Strategy:
- *  1) On API 29+ the tun fd can be queried with VpnService.getConnectionOwnerUid
- *     (handled by the caller, which has the fd). Here we implement the portable
- *     fallback: parse /proc/net/tcp{,6} for a socket in ESTABLISHED/SYN_SENT whose
- *     local port matches, then read /proc/<pid>/fd to find owner uid.
- *  2) Falls back to -1 (unknown) when not resolvable.
+ * Primary path (API 29+): VpnService.getConnectionOwnerUid(Connection), the
+ * official API designed for exactly this purpose — accurate even with Android's
+ * per-app network isolation.
+ * Fallback (< API 29): parse /proc/net/{tcp,udp} inode->uid mapping.
  */
 object UidResolver {
+    const val PROTO_TCP = 6
+    const val PROTO_UDP = 17
+    private const val UNKNOWN = -1
 
-    /** Map of localPort -> uid built from /proc/net/tcp and /proc/<pid>/fd. */
+    /** Official API. Returns -1 when it cannot resolve. */
+    fun uidViaVpn(
+        protocol: Int,
+        localIp: String,
+        localPort: Int,
+        remoteIp: String,
+        remotePort: Int
+    ): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return UNKNOWN
+        return try {
+            val conn = VpnService.Connection(protocol, localIp, localPort, remoteIp, remotePort)
+            VpnService.getConnectionOwnerUid(conn)
+        } catch (e: Exception) {
+            UNKNOWN
+        }
+    }
+
+    /** Legacy fallback: build a localPort -> uid map from /proc. */
     fun buildPortUidMap(): Map<Int, Int> {
         val inodeToPort = HashMap<Long, Int>()
         parseProcNet("/proc/net/tcp", inodeToPort)
         parseProcNet("/proc/net/tcp6", inodeToPort)
+        parseProcNet("/proc/net/udp", inodeToPort)
+        parseProcNet("/proc/net/udp6", inodeToPort)
         if (inodeToPort.isEmpty()) return emptyMap()
 
         val inodeToUid = HashMap<Long, Int>()
         val procDir = java.io.File("/proc")
-        val pids = procDir.listFiles { f -> f.isDirectory && f.name.all { it.isDigit() } } ?: return emptyMap()
+        val pids = procDir.listFiles { f -> f.isDirectory && f.name.all { it.isDigit() } }
+            ?: return emptyMap()
         for (pidDir in pids) {
             val pid = pidDir.name.toIntOrNull() ?: continue
             val fdDir = java.io.File(pidDir, "fd")
             val fds = fdDir.listFiles() ?: continue
             for (fd in fds) {
-                val link = try { java.nio.file.Files.readSymbolicLink(fd.toPath()).toString() } catch (e: Exception) { continue }
-                // socket:[123456]
+                val link = try {
+                    java.nio.file.Files.readSymbolicLink(fd.toPath()).toString()
+                } catch (e: Exception) { continue }
                 if (link.startsWith("socket:[") && link.endsWith("]")) {
                     val inode = link.substring(8, link.length - 1).toLongOrNull() ?: continue
-                    if (inodeToPort.containsKey(inode)) {
-                        inodeToUid[inode] = uidOfPid(pid)
-                    }
+                    if (inodeToPort.containsKey(inode)) inodeToUid[inode] = uidOfPid(pid)
                 }
             }
         }
         val result = HashMap<Int, Int>()
-        for ((inode, port) in inodeToPort) {
-            inodeToUid[inode]?.let { result[port] = it }
-        }
+        for ((inode, port) in inodeToPort) inodeToUid[inode]?.let { result[port] = it }
         return result
     }
 
-    private fun uidOfPid(pid: Int): Int {
-        return try {
-            BufferedReader(FileReader("/proc/$pid/status")).use { r ->
-                r.lineSequence().firstOrNull { it.startsWith("Uid:") }
-                    ?.split(Regex("\\s+"))?.getOrNull(1)?.toInt() ?: -1
-            }
-        } catch (e: Exception) { -1 }
-    }
+    private fun uidOfPid(pid: Int): Int = try {
+        java.io.BufferedReader(java.io.FileReader("/proc/$pid/status")).use { r ->
+            r.lineSequence().firstOrNull { it.startsWith("Uid:") }
+                ?.split(Regex("\\s+"))?.getOrNull(1)?.toInt() ?: UNKNOWN
+        }
+    } catch (e: Exception) { UNKNOWN }
 
     private fun parseProcNet(path: String, out: MutableMap<Long, Int>) {
         try {
-            BufferedReader(FileReader(path)).use { r ->
+            java.io.BufferedReader(java.io.FileReader(path)).use { r ->
                 var first = true
                 while (true) {
                     val line = r.readLine() ?: break
                     if (first) { first = false; continue }
                     val parts = line.trim().split(Regex("\\s+"))
                     if (parts.size < 10) continue
-                    // state 01 = ESTABLISHED, 02 = SYN_SENT
-                    if (parts[3] != "01" && parts[3] != "02") continue
-                    val local = parts[1] // hex IP:PORT
-                    val portHex = local.substringAfterLast(':')
-                    val port = portHex.toInt(16)
+                    // tcp: 01=ESTABLISHED 02=SYN_SENT; udp: 07=UNCONN 01=ESTABLISHED
+                    val local = parts[1]
+                    val port = local.substringAfterLast(':').toInt(16)
                     val inode = parts[9].toLongOrNull() ?: continue
                     out[inode] = port
                 }
             }
-        } catch (e: Exception) { /* cannot read: leave empty */ }
+        } catch (e: Exception) { /* ignore */ }
     }
+
+    /** Reverse-lookup package label for a uid (first package with that uid). */
+    fun labelForUid(uid: Int, packages: List<Pair<String, Int>>): String? =
+        packages.firstOrNull { it.second == uid }?.first
 }

@@ -26,7 +26,8 @@ object FileLogger {
     private var context: Context? = null
     private var started = false
     private var sessionTag = ""
-    @Volatile private var enabled = true
+    @Volatile private var enabled = false
+    val isRecording: Boolean get() = enabled
 
     fun init(ctx: Context) {
         context = ctx.applicationContext
@@ -39,10 +40,25 @@ object FileLogger {
                 try { append(line) } catch (_: Exception) {}
             }
         }, "DnsGuard-logger").apply { isDaemon = true; start() }
-        i("LIFECYCLE", "FileLogger initialized, session=$sessionTag, sdk=${Build.VERSION.SDK_INT}")
+        i("SYS", "FileLogger ready (not recording). sdk=${Build.VERSION.SDK_INT}")
     }
 
-    fun setEnabled(v: Boolean) { enabled = v }
+    /** Begin a fresh full-trace log session. */
+    fun startRecording() {
+        sessionTag = fileFmt.format(Date())
+        enabled = true
+        i("SYS", "========== RECORDING START ==========")
+        i("SYS", "DnsGuard session=$sessionTag, sdk=${Build.VERSION.SDK_INT}")
+    }
+
+    /** Stop recording and seal the log. */
+    fun stopRecording() {
+        if (!enabled) return
+        i("SYS", "========== RECORDING STOP ==========")
+        enabled = false
+    }
+
+    fun setEnabled(v: Boolean) { if (v) startRecording() else stopRecording() }
 
     fun i(tag: String, msg: String) = log("I", tag, msg)
     fun w(tag: String, msg: String) = log("W", tag, msg)

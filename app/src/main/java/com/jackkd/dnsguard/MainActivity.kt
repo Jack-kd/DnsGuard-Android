@@ -2,6 +2,8 @@ package com.jackkd.dnsguard
 
 import android.Manifest
 import android.content.Intent
+import android.provider.Settings
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
@@ -26,7 +28,10 @@ class MainActivity : ComponentActivity() {
     ) { result ->
         FileLogger.i("UI", "VPN permission result=${result.resultCode} (OK=$RESULT_OK)")
         if (result.resultCode == RESULT_OK) startVpn()
-        else FileLogger.w("UI", "VPN permission denied, not starting")
+        else {
+            FileLogger.w("UI", "VPN permission denied -> opening app settings")
+            openPermissionSettings()
+        }
     }
 
     private val notifLauncher = registerForActivityResult(
@@ -50,7 +55,10 @@ class MainActivity : ComponentActivity() {
                     MainScreen(
                         isRunningProvider = { DnsGuardVpnService.isRunning },
                         blockedProvider = { DnsGuardVpnService.blockedCount },
-                        onToggle = { toggleVpn() }
+                        onToggle = { toggleVpn() },
+                        onOpenSettings = { openPermissionSettings() },
+                        hasVpnPermission = { hasVpnPermission() },
+                        hasNotifPermission = { hasNotificationPermission() }
                     )
                 }
             }
@@ -67,6 +75,28 @@ class MainActivity : ComponentActivity() {
             prepareAndStart()
         }
     }
+
+    /** Open this app's system settings page so the user can grant permissions. */
+    fun openPermissionSettings() {
+        try {
+            val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:$packageName")
+            }
+            startActivity(i)
+            FileLogger.i("UI", "opened app details settings")
+        } catch (e: Exception) {
+            FileLogger.e("UI", "failed to open settings", e)
+        }
+    }
+
+    /** Whether VPN permission is currently granted (prepare()==null means granted). */
+    fun hasVpnPermission(): Boolean = VpnService.prepare(this) == null
+
+    /** Whether POST_NOTIFICATIONS is granted (or not required). */
+    fun hasNotificationPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
 
     private fun startVpn() {
         FileLogger.i("UI", "startVpn called")

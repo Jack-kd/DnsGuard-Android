@@ -12,8 +12,8 @@ android {
         applicationId = "com.jackkd.dnsguard"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = 3
+        versionName = "2.2.0"
         resourceConfigurations += listOf("en", "zh-rCN")
     }
 

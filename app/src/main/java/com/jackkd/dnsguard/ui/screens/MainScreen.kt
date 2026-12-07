@@ -23,6 +23,7 @@ import com.jackkd.dnsguard.data.CaptureStore
 import com.jackkd.dnsguard.data.AppFilterStore
 import com.jackkd.dnsguard.data.AppRepository
 import com.jackkd.dnsguard.data.AppInfo
+import com.jackkd.dnsguard.log.FileLogger
 import com.jackkd.dnsguard.data.SettingsStore
 import com.jackkd.dnsguard.util.RuleLoader
 import kotlinx.coroutines.launch
@@ -36,7 +37,10 @@ import java.util.Locale
 fun MainScreen(
     isRunningProvider: () -> Boolean,
     blockedProvider: () -> Int,
-    onToggle: () -> Unit
+    onToggle: () -> Unit,
+    onOpenSettings: () -> Unit,
+    hasVpnPermission: () -> Boolean,
+    hasNotifPermission: () -> Boolean
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -68,6 +72,7 @@ fun MainScreen(
     var showRuleEditor by remember { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
     var selectedApps by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var recording by remember { mutableStateOf(FileLogger.isRecording) }
 
     LaunchedEffect(Unit) {
         autostart = kotlinx.coroutines.runBlocking { settings.autostart.first() }
@@ -83,6 +88,18 @@ fun MainScreen(
             TopAppBar(
                 title = { Text("DnsGuard", fontWeight = FontWeight.Bold) },
                 actions = {
+                    IconButton(onClick = {
+                        if (recording) { FileLogger.stopRecording(); toast = "已停止记录" }
+                        else { FileLogger.startRecording(); toast = "开始全量记录 → Download/DnsGuard" }
+                        recording = FileLogger.isRecording
+                    }) {
+                        Icon(if (recording) Icons.Default.Stop else Icons.Default.FiberManualRecord,
+                            contentDescription = if (recording) "停止记录" else "开始记录",
+                            tint = if (recording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                    }
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Default.Settings, contentDescription = "权限设置")
+                    }
                     IconButton(onClick = { showRuleEditor = true }) {
                         Icon(Icons.Default.Edit, contentDescription = "编辑规则")
                     }
@@ -138,6 +155,32 @@ fun MainScreen(
             }
         }
     ) { padding ->
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+        // Permission warning banner
+        val vpnOk = hasVpnPermission()
+        val notifOk = hasNotifPermission()
+        if (!vpnOk || !notifOk) {
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(8.dp)),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+            ) {
+                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("权限未授予", style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer, fontWeight = FontWeight.Bold)
+                        val missing = buildList {
+                            if (!vpnOk) add("VPN 连接")
+                            if (!notifOk) add("通知")
+                        }.joinToString("、")
+                        Text("缺少：$missing，点击前往授权", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick = onOpenSettings) { Text("去授权") }
+                }
+            }
+        }
         when (tab) {
             0 -> StatusTab(padding, running, blocked, ruleCount)
             1 -> LogTab(padding, logVersion)
@@ -171,6 +214,7 @@ fun MainScreen(
                 }
             )
         }
+        } // end Column
     }
 
     if (showRuleEditor) {
@@ -322,12 +366,12 @@ private fun CaptureTab(padding: PaddingValues, version: Int, onClear: () -> Unit
             IconButton(onClick = onExport) { Icon(Icons.Default.Share, contentDescription = "导出") }
             IconButton(onClick = onClear) { Icon(Icons.Default.Delete, contentDescription = "清空") }
         }
-        Text("记录域名(SNI)、明文HTTP、TCP连接。HTTPS正文需信任CA证书才可解密。",
+        Text("记录 DNS 域名解析（哪个App查询、是否被屏蔽）。当前版本为 DNS 层记录，不含HTTP正文。",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 12.dp))
         if (entries.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("暂无抓包记录\n开启过滤后访问网络即可看到域名与请求",
+                Text("暂无记录\n开启过滤后访问网络即可看到域名解析",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center)
@@ -374,8 +418,9 @@ private fun AppFilterTab(
 ) {
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
-    var showSystem by remember { mutableStateOf(false) }
-    val apps = remember { AppRepository.list(context) }
+    var showSystem by remember { mutableStateOf(true) }
+    var refresh by remember { mutableIntStateOf(0) }
+    val apps = remember(refresh) { AppRepository.list(context) }
     val filtered = apps.filter { app ->
         (showSystem || !app.isSystem) &&
         (query.isBlank() || app.label.contains(query, true) || app.packageName.contains(query, true))
@@ -383,7 +428,7 @@ private fun AppFilterTab(
 
     Column(modifier = Modifier.fillMaxSize().padding(padding)) {
         Text(
-            "只抓取勾选应用的流量（未勾选任何应用=抓取全部）。勾选后需重启过滤生效。",
+            "只记录勾选应用的域名解析（未勾选任何应用=记录全部）。勾选后需重启过滤生效。",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -395,7 +440,8 @@ private fun AppFilterTab(
         )
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Text("显示系统应用", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            Text("显示系统应用（共 ${apps.size} 个）", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            IconButton(onClick = { refresh++ }) { Icon(Icons.Default.Refresh, contentDescription = "刷新") }
             Switch(checked = showSystem, onCheckedChange = { showSystem = it })
         }
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
