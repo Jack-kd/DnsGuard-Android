@@ -6,7 +6,7 @@ import java.util.Locale
 
 /** Ring buffer of captured connections (SNI / HTTP / CONNECT). */
 class CaptureStore private constructor() {
-    data class Entry(val type: String, val host: String, val detail: String, val time: Long)
+    data class Entry(val type: String, val host: String, val detail: String, val time: Long = System.currentTimeMillis())
 
     private val max = 500
     private val items = ArrayDeque<Entry>()

@@ -1,6 +1,5 @@
 package com.jackkd.dnsguard.net
 
-import android.net.VpnService
 import android.os.Build
 
 /**
@@ -26,8 +25,17 @@ object UidResolver {
     ): Int {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return UNKNOWN
         return try {
-            val conn = VpnService.Connection(protocol, localIp, localPort, remoteIp, remotePort)
-            VpnService.getConnectionOwnerUid(conn)
+            // Use reflection: VpnService.Connection / getConnectionOwnerUid are
+            // hidden from the compile-time SDK in some toolchains (API 29+).
+            val connCls = Class.forName("android.net.VpnService\$Connection")
+            val ctor = connCls.getConstructor(
+                Int::class.javaPrimitiveType, String::class.java, Int::class.javaPrimitiveType,
+                String::class.java, Int::class.javaPrimitiveType
+            )
+            val conn = ctor.newInstance(protocol, localIp, localPort, remoteIp, remotePort)
+            val m = Class.forName("android.net.VpnService")
+                .getMethod("getConnectionOwnerUid", connCls)
+            m.invoke(null, conn) as Int
         } catch (e: Exception) {
             UNKNOWN
         }
