@@ -24,7 +24,9 @@ class TcpProxy(
     private val tunWrite: (ByteArray) -> Unit,
     private val tunIp: Int,
     private val onCapture: (Capture) -> Unit,
-    private val protect: (java.nio.channels.SocketChannel) -> Boolean
+    private val protect: (java.nio.channels.SocketChannel) -> Boolean,
+    private val resolveUid: (clientPort: Int) -> Int,
+    private val shouldCapture: (uid: Int) -> Boolean
 ) {
     data class Capture(
         val type: String,      // "HTTP" | "SNI" | "CONNECT"
@@ -40,6 +42,8 @@ class TcpProxy(
         val serverIp: Int,
         val serverPort: Int,
         val channel: SocketChannel,
+        val uid: Int = -1,
+        val captureAllowed: Boolean = true,
         var serverIss: Long,        // next sequence number we send to client
         var clientAck: Long,        // ack we send back to client
         var connected: Boolean = false,
@@ -103,19 +107,21 @@ class TcpProxy(
         val addr = InetSocketAddress(ipToString(seg.dstIp), seg.dstPort)
         ch.connect(addr)
         val iss = seq.getAndIncrement()
+        val uid = resolveUid(seg.srcPort)
+        val allowed = shouldCapture(uid)
         val c = Conn(
             key = key,
             clientIp = seg.srcIp, clientPort = seg.srcPort,
             serverIp = seg.dstIp, serverPort = seg.dstPort,
-            channel = ch,
+            channel = ch, uid = uid, captureAllowed = allowed,
             serverIss = iss,
             clientAck = (seg.seq + 1) and 0xFFFFFFFFL
         )
         conns[key] = c
-        FileLogger.i("TCP", "OPEN $key -> ${ipToString(seg.dstIp)}:${seg.dstPort}, iss=$iss")
+        FileLogger.i("TCP", "OPEN $key -> ${ipToString(seg.dstIp)}:${seg.dstPort}, uid=$uid, capture=$allowed")
         // SYN-ACK back to client
         sendSynAck(c)
-        onCapture(Capture("CONNECT", ipToString(seg.dstIp), "port=${seg.dstPort}"))
+        if (allowed) onCapture(Capture("CONNECT", ipToString(seg.dstIp), "port=${seg.dstPort} uid=$uid"))
         c
     } catch (e: Exception) {
         null
@@ -163,6 +169,7 @@ class TcpProxy(
 
     /** Inspect client payload for TLS SNI and plain HTTP request line. */
     private fun inspectClientData(c: Conn, data: ByteArray) {
+        if (!c.captureAllowed) return
         // TLS ClientHello -> SNI
         if (!c.sniSeen && data.size > 5 && (data[0].toInt() and 0xFF) == 0x16) {
             parseSni(data)?.let { sni ->

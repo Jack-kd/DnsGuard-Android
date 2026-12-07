@@ -15,6 +15,9 @@ import com.jackkd.dnsguard.R
 import com.jackkd.dnsguard.data.RuleEngine
 import com.jackkd.dnsguard.data.CaptureStore
 import com.jackkd.dnsguard.log.FileLogger
+import com.jackkd.dnsguard.net.UidResolver
+import com.jackkd.dnsguard.data.AppFilterStore
+import com.jackkd.dnsguard.data.AppRepository
 import com.jackkd.dnsguard.data.SettingsStore
 import com.jackkd.dnsguard.util.RuleLoader
 import com.jackkd.dnsguard.dns.DnsPacket
@@ -146,6 +149,20 @@ class DnsGuardVpnService : VpnService() {
         val buf = ByteArray(MTU)
         val writeLock = Any()
         fun tunSend(pkt: ByteArray) = synchronized(writeLock) { output.write(pkt); output.flush() }
+
+        // ---- app capture filter ----
+        val selectedPkgs = kotlinx.coroutines.runBlocking { appFilter.selectedPackages.first() }
+        val filterEnabled = selectedPkgs.isNotEmpty()
+        val selectedUids = if (filterEnabled) AppRepository.uidsFor(this, selectedPkgs) else emptySet()
+        FileLogger.i("FILTER", "capture filter enabled=$filterEnabled, selectedUids=$selectedUids")
+        var uidMap = UidResolver.buildPortUidMap()   // localPort -> uid
+        FileLogger.i("FILTER", "uid map entries=${uidMap.size}")
+        fun resolveUidForPort(clientPort: Int): Int {
+            // refresh map periodically as new sockets appear
+            if (uidMap.isEmpty()) uidMap = UidResolver.buildPortUidMap()
+            return uidMap[clientPort] ?: -1
+        }
+
         val proxy = TcpProxy(
             tunWrite = { tunSend(it) },
             tunIp = DnsPacket.ipv4ToInt(TUN_ADDR)!!,
@@ -164,7 +181,9 @@ class DnsGuardVpnService : VpnService() {
                     // rely on addRoute exceptions below (best effort).
                     true
                 }
-            }
+            },
+            resolveUid = { port -> resolveUidForPort(port) },
+            shouldCapture = { uid -> !filterEnabled || uid in selectedUids }
         )
         tcpProxy = proxy
 
@@ -392,5 +411,6 @@ class DnsGuardVpnService : VpnService() {
         }
     }
     private val settings by lazy { SettingsStore(this) }
+    private val appFilter by lazy { AppFilterStore(this) }
 
 }

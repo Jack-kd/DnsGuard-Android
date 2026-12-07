@@ -20,6 +20,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.jackkd.dnsguard.data.RuleEngine
 import com.jackkd.dnsguard.data.CaptureStore
+import com.jackkd.dnsguard.data.AppFilterStore
+import com.jackkd.dnsguard.data.AppRepository
+import com.jackkd.dnsguard.data.AppInfo
 import com.jackkd.dnsguard.data.SettingsStore
 import com.jackkd.dnsguard.util.RuleLoader
 import kotlinx.coroutines.launch
@@ -38,6 +41,7 @@ fun MainScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings = remember { SettingsStore(context) }
+    val appFilter = remember { AppFilterStore(context) }
 
     var tab by remember { mutableIntStateOf(0) }
     var running by remember { mutableStateOf(isRunningProvider()) }
@@ -63,6 +67,7 @@ fun MainScreen(
     var userRules by remember { mutableStateOf("") }
     var showRuleEditor by remember { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
+    var selectedApps by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     LaunchedEffect(Unit) {
         autostart = kotlinx.coroutines.runBlocking { settings.autostart.first() }
@@ -70,6 +75,7 @@ fun MainScreen(
         dnsServer = kotlinx.coroutines.runBlocking { settings.dnsServer.first() }
         userRules = RuleLoader.loadUser(context).joinToString("\n")
         ruleCount = RuleEngine.get().ruleCount()
+        selectedApps = appFilter.selectedPackages.first()
     }
 
     Scaffold(
@@ -120,6 +126,12 @@ fun MainScreen(
                 NavigationBarItem(
                     selected = tab == 3,
                     onClick = { tab = 3 },
+                    icon = { Icon(Icons.Default.Apps, contentDescription = null) },
+                    label = { Text("应用") }
+                )
+                NavigationBarItem(
+                    selected = tab == 4,
+                    onClick = { tab = 4 },
                     icon = { Icon(Icons.Default.Settings, contentDescription = null) },
                     label = { Text("设置") }
                 )
@@ -138,7 +150,15 @@ fun MainScreen(
                     toast = "已导出 ${CaptureStore.get().all.size} 条抓包记录到剪贴板"
                 }
             )
-            3 -> SettingsTab(
+            3 -> AppFilterTab(
+                padding, selectedApps,
+                onChanged = { newSet ->
+                    selectedApps = newSet
+                    scope.launch { appFilter.setSelected(newSet) }
+                },
+                onToast = { toast = it }
+            )
+            4 -> SettingsTab(
                 padding, autostart, useBuiltin, dnsServer,
                 onAutostart = { v -> autostart = v; scope.launch { settings.setAutostart(v) } },
                 onBuiltin = { v -> useBuiltin = v; scope.launch { settings.setUseBuiltin(v) } },
@@ -337,6 +357,85 @@ private fun CaptureTab(padding: PaddingValues, version: Int, onClear: () -> Unit
                             Text(SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(e.time)),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppFilterTab(
+    padding: PaddingValues,
+    selected: Set<String>,
+    onChanged: (Set<String>) -> Unit,
+    onToast: (String) -> Unit
+) {
+    val context = LocalContext.current
+    var query by remember { mutableStateOf("") }
+    var showSystem by remember { mutableStateOf(false) }
+    val apps = remember { AppRepository.list(context) }
+    val filtered = apps.filter { app ->
+        (showSystem || !app.isSystem) &&
+        (query.isBlank() || app.label.contains(query, true) || app.packageName.contains(query, true))
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+        Text(
+            "只抓取勾选应用的流量（未勾选任何应用=抓取全部）。勾选后需重启过滤生效。",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+        )
+        OutlinedTextField(
+            value = query, onValueChange = { query = it },
+            label = { Text("搜索应用") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+        )
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("显示系统应用", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            Switch(checked = showSystem, onCheckedChange = { showSystem = it })
+        }
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { onChanged(apps.filter { !it.isSystem }.map { it.packageName }.toSet())
+                onToast("已全选 ${apps.count { !it.isSystem }} 个应用") }, modifier = Modifier.weight(1f)) {
+                Text("全选")
+            }
+            Button(onClick = { onChanged(emptySet()); onToast("已删除全部选择（恢复抓取全部）") },
+                modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) {
+                Text("删除全部")
+            }
+        }
+        Text("已选 ${selected.size} 个", style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp)) {
+            items(filtered, key = { it.packageName }) { app ->
+                val checked = app.packageName in selected
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(vertical = 2.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (checked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(checked = checked, onCheckedChange = {
+                        val next = if (it) selected + app.packageName else selected - app.packageName
+                        onChanged(next)
+                    })
+                    Spacer(Modifier.width(6.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(app.label, style = MaterialTheme.typography.bodyMedium)
+                        Text(app.packageName + (if (app.isSystem) " · 系统" else "") + " · uid=${app.uid}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (checked) {
+                        IconButton(onClick = { onChanged(selected - app.packageName) }) {
+                            Icon(Icons.Default.Delete, contentDescription = "移除")
                         }
                     }
                 }
