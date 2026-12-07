@@ -23,6 +23,7 @@ jobs:
           cd /tmp/bindmod
           printf 'module dnstunnel\n\ngo 1.20\n\nrequire (\n\tgithub.com/eycorsican/go-tun2socks v1.16.11\n\tgolang.org/x/mobile v0.0.0-20230906132913-2077a3224571\n)\n' > go.mod
           printf 'package tun\n\nfunc Add(a, b int) int { return a + b }\n' > tun/tun.go
+          printf '//go:build tools\n\npackage main\nimport _ "golang.org/x/mobile/bind"\n' > tools.go
           export PATH="$GOBIN:$PATH"
           go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20230906132913-2077a3224571
           go install golang.org/x/mobile/cmd/gobind@v0.0.0-20230906132913-2077a3224571
