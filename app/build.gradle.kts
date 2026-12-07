@@ -12,8 +12,8 @@ android {
         applicationId = "com.jackkd.dnsguard"
         minSdk = 24
         targetSdk = 35
-        versionCode = 3
-        versionName = "2.2.0"
+        versionCode = 4
+        versionName = "3.0.0"
         resourceConfigurations += listOf("en", "zh-rCN")
     }
 
@@ -42,6 +42,7 @@ android {
 }
 
 dependencies {
+    implementation(files("libs/tunnelapi.aar"))
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
     implementation("androidx.activity:activity-compose:1.9.3")
