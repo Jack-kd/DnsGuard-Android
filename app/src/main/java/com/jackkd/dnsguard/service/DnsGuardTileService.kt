@@ -24,7 +24,7 @@ class DnsGuardTileService : TileService() {
             val intent = VpnService.prepare(this)
             if (intent != null) {
                 Toast.makeText(this, "请先在应用中授权 VPN 连接", Toast.LENGTH_LONG).show()
-                startActivity(Intent(this, com.jackkd.dnsguard.MainActivity::class.java))
+                startActivity(Intent(this, com.jackkd.dnsguard.MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             } else {
                 startService(Intent(this, DnsGuardVpnService::class.java).setAction(DnsGuardVpnService.ACTION_START))
             }
