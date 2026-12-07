@@ -1,0 +1,336 @@
+package com.jackkd.dnsguard.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.jackkd.dnsguard.data.RuleEngine
+import com.jackkd.dnsguard.data.SettingsStore
+import com.jackkd.dnsguard.util.RuleLoader
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MainScreen(
+    isRunningProvider: () -> Boolean,
+    blockedProvider: () -> Int,
+    onToggle: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val settings = remember { SettingsStore(context) }
+
+    var tab by remember { mutableIntStateOf(0) }
+    var running by remember { mutableStateOf(isRunningProvider()) }
+    var blocked by remember { mutableIntStateOf(blockedProvider()) }
+    var ruleCount by remember { mutableIntStateOf(RuleEngine.get().ruleCount()) }
+    var logVersion by remember { mutableIntStateOf(0) }
+
+    // auto-refresh status while composed
+    LaunchedEffect(Unit) {
+        while (true) {
+            running = isRunningProvider()
+            blocked = blockedProvider()
+            logVersion++
+            kotlinx.coroutines.delay(1000)
+        }
+    }
+
+    var autostart by remember { mutableStateOf(false) }
+    var useBuiltin by remember { mutableStateOf(true) }
+    var dnsServer by remember { mutableStateOf("1.1.1.1") }
+    var userRules by remember { mutableStateOf("") }
+    var showRuleEditor by remember { mutableStateOf(false) }
+    var toast by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        autostart = kotlinx.coroutines.runBlocking { settings.autostart.first() }
+        useBuiltin = kotlinx.coroutines.runBlocking { settings.useBuiltin.first() }
+        dnsServer = kotlinx.coroutines.runBlocking { settings.dnsServer.first() }
+        userRules = RuleLoader.loadUser(context).joinToString("\n")
+        ruleCount = RuleEngine.get().ruleCount()
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("DnsGuard", fontWeight = FontWeight.Bold) },
+                actions = {
+                    IconButton(onClick = { showRuleEditor = true }) {
+                        Icon(Icons.Default.Edit, contentDescription = "编辑规则")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                )
+            )
+        },
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = { onToggle(); running = !running },
+                containerColor = if (running) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+            ) {
+                Icon(
+                    if (running) Icons.Default.Stop else Icons.Default.PlayArrow,
+                    contentDescription = if (running) "停止" else "开启"
+                )
+            }
+        },
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = tab == 0,
+                    onClick = { tab = 0 },
+                    icon = { Icon(Icons.Default.Shield, contentDescription = null) },
+                    label = { Text("状态") }
+                )
+                NavigationBarItem(
+                    selected = tab == 1,
+                    onClick = { tab = 1 },
+                    icon = { Icon(Icons.Default.List, contentDescription = null) },
+                    label = { Text("查询日志") }
+                )
+                NavigationBarItem(
+                    selected = tab == 2,
+                    onClick = { tab = 2 },
+                    icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                    label = { Text("设置") }
+                )
+            }
+        }
+    ) { padding ->
+        when (tab) {
+            0 -> StatusTab(padding, running, blocked, ruleCount)
+            1 -> LogTab(padding, logVersion)
+            2 -> SettingsTab(
+                padding, autostart, useBuiltin, dnsServer,
+                onAutostart = { v -> autostart = v; scope.launch { settings.setAutostart(v) } },
+                onBuiltin = { v -> useBuiltin = v; scope.launch { settings.setUseBuiltin(v) } },
+                onDns = { v -> dnsServer = v; scope.launch { settings.setDnsServer(v) } },
+                onExport = {
+                    val text = RuleLoader.exportRules(context)
+                    toast = "已导出 ${text.lines().size} 行规则到剪贴板"
+                    val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("DnsGuard rules", text))
+                }
+            )
+        }
+    }
+
+    if (showRuleEditor) {
+        RuleEditorDialog(
+            initial = userRules,
+            onDismiss = { showRuleEditor = false },
+            onSave = { text ->
+                RuleLoader.saveUser(context, text.lines())
+                val builtin = useBuiltin
+                val lines = buildList {
+                    if (builtin) addAll(RuleLoader.loadBuiltin(context).toList())
+                    addAll(text.lines())
+                }
+                RuleEngine.get().load(lines.asSequence())
+                ruleCount = RuleEngine.get().ruleCount()
+                userRules = text
+                showRuleEditor = false
+                toast = "规则已保存并生效（${ruleCount} 条）"
+            }
+        )
+    }
+
+    toast?.let { msg ->
+        LaunchedEffect(msg) {
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+@Composable
+private fun StatusTab(padding: PaddingValues, running: Boolean, blocked: Int, ruleCount: Int) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Spacer(Modifier.height(24.dp))
+        Box(
+            modifier = Modifier.size(140.dp).clip(CircleShape)
+                .background(if (running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                Icons.Default.Shield,
+                contentDescription = null,
+                modifier = Modifier.size(72.dp),
+                tint = if (running) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(Modifier.height(20.dp))
+        Text(
+            if (running) "过滤已开启" else "过滤未开启",
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            if (running) "DNS 查询正在被本地拦截与过滤" else "点击下方按钮开启 DNS 过滤",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(32.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            StatCard("已拦截", blocked.toString(), Icons.Default.Block, Modifier.weight(1f))
+            StatCard("规则数", ruleCount.toString(), Icons.Default.List, Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            StatCard("模式", "本地 DNS", Icons.Default.Language, Modifier.weight(1f))
+            StatCard("权限", "无需 Root", Icons.Default.VerifiedUser, Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(24.dp))
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            Text(
+                "工作原理：通过 Android VpnService 建立本地隧道，仅接管 DNS（UDP/53）查询。" +
+                "命中规则的域名由本机直接应答（指向 127.0.0.1 或自定义地址），其余查询转发到上游 DNS。" +
+                "不接管普通网络流量，不影响非 DNS 连接，无需 Root。",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatCard(label: String, value: String, icon: ImageVector, modifier: Modifier = Modifier) {
+    Card(modifier = modifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+        Column(modifier = Modifier.padding(16.dp), horizontalAlignment = Alignment.Start) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+            Spacer(Modifier.height(8.dp))
+            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer)
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LogTab(padding: PaddingValues, version: Int) {
+    val logs = remember(version) { RuleEngine.get().log }
+    Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+        if (logs.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("暂无查询记录\n开启过滤后将显示域名查询结果", style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp)) {
+                items(logs) { q ->
+                    Card(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val color = when (q.action) {
+                                "BLOCKED" -> MaterialTheme.colorScheme.error
+                                "REDIRECT" -> MaterialTheme.colorScheme.tertiary
+                                else -> MaterialTheme.colorScheme.primary
+                            }
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(q.domain, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text(q.action + (q.ip?.let { " → $it" } ?: ""), style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text(SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(q.time)),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsTab(
+    padding: PaddingValues, autostart: Boolean, useBuiltin: Boolean, dnsServer: String,
+    onAutostart: (Boolean) -> Unit, onBuiltin: (Boolean) -> Unit, onDns: (String) -> Unit, onExport: () -> Unit
+) {
+    var dnsText by remember(dnsServer) { mutableStateOf(dnsServer) }
+    Column(modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
+        Text("常规", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        SwitchRow("开机自动启动", "重启后自动恢复过滤", autostart, onAutostart)
+        SwitchRow("使用内置规则", "加载内置的 419 条域名规则", useBuiltin, onBuiltin)
+        Spacer(Modifier.height(16.dp))
+        Text("上游 DNS", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        OutlinedTextField(
+            value = dnsText, onValueChange = { dnsText = it; onDns(it) },
+            label = { Text("DNS 服务器地址") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(16.dp))
+        Text("规则", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Button(onClick = onExport, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.Share, contentDescription = null); Spacer(Modifier.width(8.dp)); Text("导出全部规则到剪贴板")
+        }
+        Spacer(Modifier.height(24.dp))
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+            Text("DnsGuard 是一个本地 DNS 过滤工具。无遥测、无云端、无动态代码加载。\n规则格式与 hosts / AdGuard 兼容：<IP> <域名>",
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RuleEditorDialog(initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("编辑用户规则") },
+        text = {
+            Column {
+                Text("每行一条：<IP> <域名>，# 开头为注释。保存后立即生效。",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = text, onValueChange = { text = it },
+                    modifier = Modifier.fillMaxWidth().height(300.dp),
+                    label = { Text("规则（hosts 格式）") }
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(text) }) { Text("保存") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
+}

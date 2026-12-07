@@ -1,0 +1,2 @@
+-keep class com.jackkd.dnsguard.** { *; }
+-dontwarn kotlinx.coroutines.**
