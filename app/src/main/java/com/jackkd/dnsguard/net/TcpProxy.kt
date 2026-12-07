@@ -48,7 +48,7 @@ class TcpProxy(
 
     private val conns = ConcurrentHashMap<String, Conn>()
     private val seq = AtomicLong(System.currentTimeMillis())
-    @Volatile private val pumpThread = Thread({
+    private val pumpThread = Thread({
         while (!Thread.currentThread().isInterrupted) {
             try {
                 for ((k, c) in conns) pumpServer(c, k)
