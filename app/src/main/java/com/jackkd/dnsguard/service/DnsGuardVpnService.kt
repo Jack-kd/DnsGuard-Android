@@ -172,15 +172,11 @@ class DnsGuardVpnService : VpnService() {
                 )
             },
             protect = { ch ->
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    val ok = protect(ch)
-                    FileLogger.i("PROXY", "protect(SocketChannel)=$ok for new connection")
-                    ok
-                } else {
-                    // protect(SocketChannel) was added in API 28; on older devices
-                    // rely on addRoute exceptions below (best effort).
-                    true
-                }
+                // VpnService has no protect(SocketChannel) overload; protect the
+                // underlying java.net.Socket instead (available on all API levels).
+                val ok = try { protect(ch.socket()) } catch (e: Exception) { false }
+                FileLogger.i("PROXY", "protect(Socket)=$ok for new connection")
+                ok
             },
             resolveUid = { port -> resolveUidForPort(port) },
             shouldCapture = { uid -> !filterEnabled || uid in selectedUids }
