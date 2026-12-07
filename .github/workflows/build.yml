@@ -64,9 +64,9 @@ jobs:
           unzip -o -q "$GITHUB_WORKSPACE/app/libs/tunnelapi.aar" classes.jar
           unzip -l classes.jar | grep -iE "tunnelapi|protector|listener|\.class" | head -40
           echo "=== javap ==="
-          javap -classpath classes.jar com.jackkd.tun2socks.Tunnelapi 2>&1 | head -30
-          javap -classpath classes.jar com.jackkd.tun2socks.Protector 2>&1 | head -20
-          javap -classpath classes.jar com.jackkd.tun2socks.Listener 2>&1 | head -20
+          javap -classpath classes.jar com.jackkd.tun2socks.tunnelapi.Tunnelapi 2>&1 | head -30
+          javap -classpath classes.jar com.jackkd.tun2socks.tunnelapi.Protector 2>&1 | head -20
+          javap -classpath classes.jar com.jackkd.tun2socks.tunnelapi.Listener 2>&1 | head -20
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew

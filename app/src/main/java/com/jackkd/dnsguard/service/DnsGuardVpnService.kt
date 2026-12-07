@@ -19,9 +19,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import java.util.concurrent.atomic.AtomicBoolean
-import com.jackkd.tun2socks.Tunnelapi
-import com.jackkd.tun2socks.Protector
-import com.jackkd.tun2socks.Listener
+import com.jackkd.tun2socks.tunnelapi.Tunnelapi
+import com.jackkd.tun2socks.tunnelapi.Protector
+import com.jackkd.tun2socks.tunnelapi.Listener
 
 /**
  * DnsGuard VPN service powered by a native tun2socks (lwIP) userspace stack.
