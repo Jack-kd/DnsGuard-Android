@@ -89,44 +89,43 @@ class DnsGuardVpnService : VpnService() {
 
     private fun startVpn() {
         if (!running.compareAndSet(false, true)) return
-        // Load rules + settings off the main thread, then build the tunnel.
-        scope.launch {
-            try {
-                engine.setEnabled(true)
-                val builder = this@DnsGuardVpnService.newBuilder()
-                    .addAddress(TUN_ADDR, TUN_PREFIX)
-                    .addDnsServer(TUN_ADDR)
-                    .setMtu(MTU)
-                    .setSession(getString(R.string.app_name))
+        try {
+            engine.setEnabled(true)
+            // Build the tunnel directly on the Service instance so the protected
+            // newBuilder() member resolves with the correct receiver.
+            val builder = newBuilder()
+                .addAddress(TUN_ADDR, TUN_PREFIX)
+                .addDnsServer(TUN_ADDR)
+                .setMtu(MTU)
+                .setSession(getString(R.string.app_name))
 
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    builder.setMetered(false)
-                }
-
-                // Route common hard-coded public DNS servers into the tunnel so
-                // apps that ignore the system DNS still get filtered.
-                for (dns in HARDCODED_DNS) {
-                    try { builder.addRoute(dns, 32) } catch (_: Exception) {}
-                }
-
-                val fd = builder.establish()
-                if (fd == null) {
-                    Log.e(TAG, "establish() returned null (VPN permission denied?)")
-                    running.set(false)
-                    stopSelf()
-                    return@launch
-                }
-                vpnFd = fd
-                isRunning = true
-                updateNotification()
-                Log.i(TAG, "VPN established, rules=${engine.ruleCount()}")
-                runLoop(fd)
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to start VPN", e)
-                running.set(false)
-                isRunning = false
-                stopSelf()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                builder.setMetered(false)
             }
+
+            // Route common hard-coded public DNS servers into the tunnel so
+            // apps that ignore the system DNS still get filtered.
+            for (dns in HARDCODED_DNS) {
+                try { builder.addRoute(dns, 32) } catch (_: Exception) {}
+            }
+
+            val fd = builder.establish()
+            if (fd == null) {
+                Log.e(TAG, "establish() returned null (VPN permission denied?)")
+                running.set(false)
+                stopSelf()
+                return
+            }
+            vpnFd = fd
+            isRunning = true
+            updateNotification()
+            Log.i(TAG, "VPN established, rules=${engine.ruleCount()}")
+            runLoop(fd) // spawns its own background thread
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to start VPN", e)
+            running.set(false)
+            isRunning = false
+            stopSelf()
         }
     }
 
