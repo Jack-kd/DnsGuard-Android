@@ -69,8 +69,8 @@ class DnsGuardVpnService : VpnService() {
     }
 
     private val protector = object : Protector {
-        override fun protect(fd: Int): Boolean {
-            val ok = this@DnsGuardVpnService.protect(fd)
+        override fun protect(fd: Long): Boolean {
+            val ok = this@DnsGuardVpnService.protect(fd.toInt())
             FileLogger.i("PROTECT", "protect(fd=$fd)=$ok")
             return ok
         }
@@ -119,11 +119,11 @@ class DnsGuardVpnService : VpnService() {
             isRunning = true
             updateNotification()
             FileLogger.i("VPN", "tun established fd=${fd.fd}, starting tun2socks engine")
-            val err = Tunnelapi.start(fd.fd, protector, listener)
-            if (err != null) {
-                FileLogger.e("ENGINE", "Tunnelapi.start error=$err")
-            } else {
+            try {
+                Tunnelapi.start(fd.fd.toLong(), protector, listener)
                 FileLogger.i("ENGINE", "tun2socks engine started OK")
+            } catch (e: Exception) {
+                FileLogger.e("ENGINE", "Tunnelapi.start error=${e.message}", e)
             }
         } catch (e: Exception) {
             FileLogger.e("VPN", "Failed to start VPN", e)
