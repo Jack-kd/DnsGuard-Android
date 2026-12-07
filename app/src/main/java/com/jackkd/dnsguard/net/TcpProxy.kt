@@ -21,7 +21,8 @@ import java.util.concurrent.atomic.AtomicLong
 class TcpProxy(
     private val tunWrite: (ByteArray) -> Unit,
     private val tunIp: Int,
-    private val onCapture: (Capture) -> Unit
+    private val onCapture: (Capture) -> Unit,
+    private val protect: (java.nio.channels.SocketChannel) -> Boolean
 ) {
     data class Capture(
         val type: String,      // "HTTP" | "SNI" | "CONNECT"
@@ -95,6 +96,7 @@ class TcpProxy(
 
     private fun openConnection(seg: Segment, key: String): Conn? = try {
         val ch = SocketChannel.open()
+        protect(ch)   // exclude this socket from the VPN tunnel to avoid a loop
         ch.configureBlocking(false)
         val addr = InetSocketAddress(ipToString(seg.dstIp), seg.dstPort)
         ch.connect(addr)

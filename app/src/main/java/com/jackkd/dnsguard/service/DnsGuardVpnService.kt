@@ -149,6 +149,15 @@ class DnsGuardVpnService : VpnService() {
                 CaptureStore.get().add(
                     CaptureStore.Entry(cap.type, cap.host, cap.detail, cap.time)
                 )
+            },
+            protect = { ch ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    protect(ch)
+                } else {
+                    // protect(SocketChannel) was added in API 28; on older devices
+                    // rely on addRoute exceptions below (best effort).
+                    true
+                }
             }
         )
         tcpProxy = proxy
@@ -212,6 +221,7 @@ class DnsGuardVpnService : VpnService() {
                             if (upstream == null || desired != upstreamAddr) {
                                 upstream?.close()
                                 upstream = DatagramSocket().also { so ->
+                                    protect(so)   // keep upstream DNS out of the tunnel
                                     so.soTimeout = 2500
                                     upstreamInet = InetAddress.getByName(desired)
                                 }
