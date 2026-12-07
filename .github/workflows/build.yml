@@ -22,17 +22,14 @@ jobs:
 
       - name: Verify Android SDK (pre-installed on runner)
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "SDK=$SDK"
-          ls "$SDK/platforms" || true
-          ls "$SDK/build-tools" || true
-          # Ensure required platform/build-tools exist (accept licenses non-interactively)
+          ls "$SDK/platforms" | grep -E "android-35" || true
+          ls "$SDK/build-tools" | grep -E "35\." || true
           SDKMANAGER=$(find "$SDK/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)
           if [ -n "$SDKMANAGER" ]; then
             yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-            "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" 2>&1 | tail -5 || true
+            "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" > /dev/null 2>&1 || true
           fi
 
       - name: Grant execute permission for gradlew
@@ -41,18 +38,33 @@ jobs:
       - name: Build release APK
         run: ./gradlew assembleRelease --no-daemon --stacktrace
 
-      - name: Locate APK
-        id: apk
+      - name: Sign APK with apksigner (v2 + v3)
+        id: sign
         run: |
-          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)
-          echo "path=$APK" >> "$GITHUB_OUTPUT"
-          echo "Found APK: $APK"
-          ls -lh "$APK"
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER=$(find "$SDK/build-tools" -name apksigner -type f 2>/dev/null | head -n 1)
+          echo "apksigner=$APKSIGNER"
+          if [ -z "$APKSIGNER" ]; then echo "apksigner not found"; exit 1; fi
+          UNSIGNED=$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)
+          SIGNED="app/build/outputs/apk/release/DnsGuard-v1.1.1-signed.apk"
+          "$APKSIGNER" sign \
+            --ks app/dnsguard.jks \
+            --ks-key-alias dnsguard \
+            --ks-pass pass:dnsguard123 \
+            --key-pass pass:dnsguard123 \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$SIGNED" "$UNSIGNED"
+          echo "=== verify ==="
+          "$APKSIGNER" verify --verbose --print-certs "$SIGNED" | head -20
+          echo "path=$SIGNED" >> "$GITHUB_OUTPUT"
+          ls -lh "$SIGNED"
 
-      - name: Upload APK artifact
+      - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DnsGuard-release
-          path: ${{ steps.apk.outputs.path }}
+          name: DnsGuard-release-signed
+          path: ${{ steps.sign.outputs.path }}
           if-no-files-found: error
           retention-days: 90
