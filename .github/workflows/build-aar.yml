@@ -7,35 +7,36 @@ jobs:
     runs-on: ubuntu-22.04
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
-      GOBIN: ${{ github.workspace }}/gobin
+      GOBIN: /home/runner/go/bin
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: '1.20.14'
       - name: Install NDK r23c
         run: |
-          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "ndk;23.2.8568313" 2>&1 | tail -5 || \
-          yes | $ANDROID_HOME/cmdline-tools/17.0/bin/sdkmanager --install "ndk;23.2.8568313" 2>&1 | tail -5
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/23.2.8568313" >> $GITHUB_ENV
-      - name: Clone & patch go-tun2socks
+          SDK=${ANDROID_HOME}
+          SM=$(ls $SDK/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
+          yes | "$SM" --install "ndk;23.2.8568313" >/dev/null 2>&1
+          test -d "$SDK/ndk/23.2.8568313" && echo "NDK OK" || { echo "NDK MISSING"; ls $SDK/ndk; exit 1; }
+      - name: Install gomobile/gobind
         run: |
-          git clone --depth 1 https://github.com/eycorsican/go-tun2socks.git /tmp/gotun
-          cd /tmp/gotun
-          echo "=== go.mod ==="; cat go.mod
-          echo "=== core/handler.go ==="; cat core/handler.go
-          echo "=== proxy/direct tcp.go ==="; cat proxy/direct/tcp.go 2>/dev/null | head -60
-      - name: Install gomobile/gobind pinned
-        run: |
+          mkdir -p "$GOBIN"
           go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20230906132913-2077a3224571
           go install golang.org/x/mobile/cmd/gobind@v0.0.0-20230906132913-2077a3224571
           mkdir -p "$(go env GOPATH)/pkg/gomobile"
           export PATH="$GOBIN:$PATH"
           gomobile version
-      - name: Probe bind direct package
+      - name: Clone go-tun2socks
+        run: git clone --depth 1 https://github.com/eycorsican/go-tun2socks.git /tmp/gotun
+      - name: Bind probe (direct package)
         run: |
           export PATH="$GOBIN:$PATH"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/23.2.8568313"
           cd /tmp/gotun
-          gomobile bind -a -target=android -androidapi 21 -o /tmp/probe.aar ./proxy/direct 2>&1 | tail -30
-          echo "exit=$?"
-          ls -lh /tmp/probe.aar 2>/dev/null || echo "NO AAR"
+          go mod tidy
+          gomobile bind -a -target=android -androidapi 21 -javapkg com.jackkd.tun2socks -o /tmp/probe.aar ./core
+          ls -lh /tmp/probe.aar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe-aar
+          path: /tmp/probe.aar
