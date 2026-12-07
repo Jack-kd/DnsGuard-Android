@@ -66,6 +66,11 @@ class DnsGuardVpnService : VpnService() {
         private const val TUN_PREFIX = 30
         private const val MTU = 1500
         private const val CHANNEL_ID = "dnsguard_vpn"
+        private const val NOTIF_ID = 1001
+        private val HARDCODED_DNS = listOf(
+            "8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1",
+            "114.114.114.114", "114.114.115.115", "223.5.5.5", "223.6.6.6"
+        )
     }
 
     override fun onCreate() {
@@ -317,11 +322,4 @@ class DnsGuardVpnService : VpnService() {
     }
     private val settings by lazy { SettingsStore(this) }
 
-    companion object {
-        private const val NOTIF_ID = 1001
-        private val HARDCODED_DNS = listOf(
-            "8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1",
-            "114.114.114.114", "114.114.115.115", "223.5.5.5", "223.6.6.6"
-        )
-    }
 }
