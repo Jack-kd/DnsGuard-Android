@@ -15,6 +15,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import com.jackkd.dnsguard.service.DnsGuardVpnService
+import com.jackkd.dnsguard.log.FileLogger
 import com.jackkd.dnsguard.ui.theme.DnsGuardTheme
 import com.jackkd.dnsguard.ui.screens.MainScreen
 
@@ -23,7 +24,9 @@ class MainActivity : ComponentActivity() {
     private val vpnLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        FileLogger.i("UI", "VPN permission result=${result.resultCode} (OK=$RESULT_OK)")
         if (result.resultCode == RESULT_OK) startVpn()
+        else FileLogger.w("UI", "VPN permission denied, not starting")
     }
 
     private val notifLauncher = registerForActivityResult(
@@ -32,6 +35,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        FileLogger.init(this)
+        FileLogger.i("LIFECYCLE", "MainActivity.onCreate, sdk=${Build.VERSION.SDK_INT}")
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
@@ -53,17 +58,30 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun toggleVpn() {
-        if (DnsGuardVpnService.isRunning) stopService(Intent(this, DnsGuardVpnService::class.java).setAction(DnsGuardVpnService.ACTION_STOP))
-        else prepareAndStart()
+        FileLogger.i("UI", "toggleVpn, currentlyRunning=${DnsGuardVpnService.isRunning}")
+        if (DnsGuardVpnService.isRunning) {
+            FileLogger.i("UI", "-> stopping VPN")
+            stopService(Intent(this, DnsGuardVpnService::class.java).setAction(DnsGuardVpnService.ACTION_STOP))
+        } else {
+            FileLogger.i("UI", "-> preparing VPN")
+            prepareAndStart()
+        }
     }
 
     private fun startVpn() {
+        FileLogger.i("UI", "startVpn called")
         val i = Intent(this, DnsGuardVpnService::class.java).setAction(DnsGuardVpnService.ACTION_START)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i)
     }
 
     private fun prepareAndStart() {
         val intent = VpnService.prepare(this)
+        FileLogger.i("UI", "VpnService.prepare -> ${if (intent == null) "already granted" else "needs permission"}")
         if (intent != null) vpnLauncher.launch(intent) else startVpn()
     }
+
+    override fun onStart() { super.onStart(); FileLogger.i("LIFECYCLE", "MainActivity.onStart") }
+    override fun onResume() { super.onResume(); FileLogger.i("LIFECYCLE", "MainActivity.onResume") }
+    override fun onPause() { super.onPause(); FileLogger.i("LIFECYCLE", "MainActivity.onPause") }
+    override fun onDestroy() { FileLogger.i("LIFECYCLE", "MainActivity.onDestroy"); super.onDestroy() }
 }

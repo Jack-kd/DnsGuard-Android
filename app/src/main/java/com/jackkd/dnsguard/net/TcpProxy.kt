@@ -1,5 +1,7 @@
 package com.jackkd.dnsguard.net
 
+import com.jackkd.dnsguard.log.FileLogger
+
 import com.jackkd.dnsguard.net.TcpPacket.Segment
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -110,6 +112,7 @@ class TcpProxy(
             clientAck = (seg.seq + 1) and 0xFFFFFFFFL
         )
         conns[key] = c
+        FileLogger.i("TCP", "OPEN $key -> ${ipToString(seg.dstIp)}:${seg.dstPort}, iss=$iss")
         // SYN-ACK back to client
         sendSynAck(c)
         onCapture(Capture("CONNECT", ipToString(seg.dstIp), "port=${seg.dstPort}"))
@@ -164,6 +167,7 @@ class TcpProxy(
         if (!c.sniSeen && data.size > 5 && (data[0].toInt() and 0xFF) == 0x16) {
             parseSni(data)?.let { sni ->
                 c.sniSeen = true
+                FileLogger.i("CAPTURE", "SNI=$sni -> ${ipToString(c.serverIp)}:${c.serverPort}")
                 onCapture(Capture("SNI", sni, "TLS → ${ipToString(c.serverIp)}:${c.serverPort}"))
             }
         }
@@ -176,6 +180,7 @@ class TcpProxy(
                 var host = ipToString(c.serverIp)
                 val hostMatch = Regex("(?i)\\r?\\nHost:\\s*([^\\r\\n]+)").find(head)
                 if (hostMatch != null) host = hostMatch.groupValues[1].trim()
+                FileLogger.i("CAPTURE", "HTTP $host : $firstLine")
                 onCapture(Capture("HTTP", host, firstLine))
             }
         }
@@ -224,6 +229,7 @@ class TcpProxy(
     }
 
     private fun closeConn(c: Conn, key: String) {
+        FileLogger.i("TCP", "CLOSE $key")
         conns.remove(key)
         try { c.channel.close() } catch (_: Exception) {}
         tunWrite(TcpPacket.build(

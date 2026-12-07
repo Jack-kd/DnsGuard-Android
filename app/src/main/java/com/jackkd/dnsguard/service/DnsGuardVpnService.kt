@@ -14,6 +14,7 @@ import com.jackkd.dnsguard.MainActivity
 import com.jackkd.dnsguard.R
 import com.jackkd.dnsguard.data.RuleEngine
 import com.jackkd.dnsguard.data.CaptureStore
+import com.jackkd.dnsguard.log.FileLogger
 import com.jackkd.dnsguard.data.SettingsStore
 import com.jackkd.dnsguard.util.RuleLoader
 import com.jackkd.dnsguard.dns.DnsPacket
@@ -79,11 +80,14 @@ class DnsGuardVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        FileLogger.init(this)
+        FileLogger.i("LIFECYCLE", "DnsGuardVpnService.onCreate")
         createChannel()
         startForeground(NOTIF_ID, buildNotification())
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        FileLogger.i("LIFECYCLE", "onStartCommand action=${intent?.action}, flags=$flags")
         when (intent?.action) {
             ACTION_STOP -> { stopVpn(); return START_NOT_STICKY }
             else -> startVpn()
@@ -117,7 +121,7 @@ class DnsGuardVpnService : VpnService() {
 
             val fd = builder.establish()
             if (fd == null) {
-                Log.e(TAG, "establish() returned null (VPN permission denied?)")
+                FileLogger.e("VPN", "establish() returned null (VPN permission denied?)")
                 running.set(false)
                 stopSelf()
                 return
@@ -125,10 +129,10 @@ class DnsGuardVpnService : VpnService() {
             vpnFd = fd
             isRunning = true
             updateNotification()
-            Log.i(TAG, "VPN established, rules=${engine.ruleCount()}")
+            FileLogger.i("VPN", "VPN established fd=${fd.fd}, rules=${engine.ruleCount()}, routes=0.0.0.0/0")
             runLoop(fd) // spawns its own background thread
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to start VPN", e)
+            FileLogger.e("VPN", "Failed to start VPN", e)
             running.set(false)
             isRunning = false
             stopSelf()
@@ -152,7 +156,9 @@ class DnsGuardVpnService : VpnService() {
             },
             protect = { ch ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    protect(ch)
+                    val ok = protect(ch)
+                    FileLogger.i("PROXY", "protect(SocketChannel)=$ok for new connection")
+                    ok
                 } else {
                     // protect(SocketChannel) was added in API 28; on older devices
                     // rely on addRoute exceptions below (best effort).
@@ -190,6 +196,7 @@ class DnsGuardVpnService : VpnService() {
                     val override = engine.resolve(domain)
 
                     if (override != null) {
+                        FileLogger.i("DNS", "MATCH $domain -> $override")
                         // 0.0.0.0 means NXDOMAIN: name resolution fails immediately,
                         // which is the cleanest way to break detection/telemetry checks.
                         val dnsResp = if (override == "0.0.0.0") {
@@ -214,6 +221,7 @@ class DnsGuardVpnService : VpnService() {
                         engine.record(domain, action, override)
                         incBlocked()
                     } else {
+                        FileLogger.i("DNS", "PASS $domain -> upstream")
                         engine.record(domain, "PASS", null)
                         // Forward to upstream resolver.
                         try {
@@ -221,7 +229,8 @@ class DnsGuardVpnService : VpnService() {
                             if (upstream == null || desired != upstreamAddr) {
                                 upstream?.close()
                                 upstream = DatagramSocket().also { so ->
-                                    protect(so)   // keep upstream DNS out of the tunnel
+                                    val ok = protect(so)   // keep upstream DNS out of the tunnel
+                                    FileLogger.i("DNS", "protect(DatagramSocket)=$ok upstream=$desired")
                                     so.soTimeout = 2500
                                     upstreamInet = InetAddress.getByName(desired)
                                 }
@@ -253,14 +262,14 @@ class DnsGuardVpnService : VpnService() {
                     }
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "tun loop ended", e)
+                FileLogger.e("TUN", "tun loop ended", e)
             } finally {
                 try { input.close() } catch (_: Exception) {}
                 try { output.close() } catch (_: Exception) {}
                 try { upstream?.close() } catch (_: Exception) {}
                 try { proxy.closeAll() } catch (_: Exception) {}
                 tcpProxy = null
-                Log.i(TAG, "tun loop exited, running=${running.get()}")
+                FileLogger.i("TUN", "tun loop exited, running=${running.get()}")
             }
         }, "DnsGuard-tun").apply { isDaemon = true; start() }
     }
@@ -308,7 +317,7 @@ class DnsGuardVpnService : VpnService() {
 
     /** Called by the system when another VPN (or the user) takes over. */
     override fun onRevoke() {
-        Log.i(TAG, "VPN revoked by system")
+        FileLogger.w("VPN", "VPN revoked by system (another VPN took over or user disabled)")
         running.set(false)
         isRunning = false
         try { tcpProxy?.closeAll() } catch (_: Exception) {}
