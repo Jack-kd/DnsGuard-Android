@@ -59,6 +59,7 @@ jobs:
           gomobile bind -a -target=android -androidapi 21 -javapkg com.jackkd.tun2socks -o ../app/libs/tunnelapi.aar ./tunnelapi
           cd ..
           ls -lh app/libs/tunnelapi.aar
+          ls -lh app/libs/tunnelapi.aar
           echo "=== AAR classes ==="
           mkdir -p /tmp/aarx && cd /tmp/aarx
           unzip -o -q "$GITHUB_WORKSPACE/app/libs/tunnelapi.aar" classes.jar
